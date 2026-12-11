@@ -1,0 +1,190 @@
+From: DigiFox
+Subject: [PATCH] alsa: start at half a buffer, follow the sender clock
+
+Playback starts at half an ALSA buffer. Where the card has the
+"PCM Clk Compensation In PPM" control (Rockchip I2S/TDM) the DAC clock is
+trimmed by a slow PI loop to keep the buffer half full, so the PC and the
+receiver clocks no longer drift apart (no periodic dropouts).
+---
+diff --git a/Receivers/unix/alsa.c b/Receivers/unix/alsa.c
+index a845246..9d84cc3 100644
+--- a/Receivers/unix/alsa.c
++++ b/Receivers/unix/alsa.c
+@@ -25,6 +25,134 @@ static struct alsa_output_data {
+   size_t buf32_samples;
+ } ao_data;
+ 
++/*
++ * DigiFox: follow the sender's clock.
++ *
++ * The PC and the receiver run on different crystals, and Scream has no rate
++ * feedback: with a free-running DAC clock the ALSA buffer slowly fills up
++ * (packets dropped) or runs dry (underrun) - a click every minute or so.
++ * Where the card has the "PCM Clk Compensation In PPM" control (Rockchip
++ * I2S/TDM with a fractional PLL) the DAC clock is trimmed instead, so the
++ * buffer stays half full: playback starts at half a buffer, the mean fill is
++ * measured over 2 s windows and a slow PI loop sets the trim (max 300 ppm).
++ * Without that control nothing changes. SCREAM_CLOCK_FOLLOW=0 turns it off.
++ */
++#define CF_CTL_NAME   "PCM Clk Compensation In PPM"
++#define CF_WINDOW_S   2.0
++#define CF_KP         (1e6 / 30.0)   /* ppm per second of buffer error: ~30 s time constant */
++#define CF_TI         300.0          /* integral time, s */
++#define CF_MAX_PPM    300.0
++
++static struct {
++  int tried, enabled;
++  snd_ctl_t *ctl;
++  snd_pcm_uframes_t buffer;      /* ALSA buffer, frames */
++  double target;                 /* wanted fill, frames */
++  double sum; unsigned n;        /* fill samples of the current window */
++  struct timespec t0, tlog;
++  double integ;                  /* integral part, ppm */
++  int ppm;                       /* trim in force */
++} cf;
++
++static double cf_secs(const struct timespec *a, const struct timespec *b)
++{
++  return (double)(b->tv_sec - a->tv_sec) + (double)(b->tv_nsec - a->tv_nsec) / 1e9;
++}
++
++static void cf_set_ppm(int ppm)
++{
++  snd_ctl_elem_value_t *val;
++
++  if (!cf.ctl || ppm == cf.ppm) return;
++  snd_ctl_elem_value_alloca(&val);
++  snd_ctl_elem_value_set_interface(val, SND_CTL_ELEM_IFACE_PCM);
++  snd_ctl_elem_value_set_name(val, CF_CTL_NAME);
++  snd_ctl_elem_value_set_integer(val, 0, ppm);
++  if (snd_ctl_elem_write(cf.ctl, val) < 0) {
++    fprintf(stderr, "clock follow: the card refused %+d ppm, turned off\n", ppm);
++    cf.enabled = 0;
++    return;
++  }
++  cf.ppm = ppm;
++}
++
++/* once: find the trim control of the card behind the PCM */
++static void cf_probe(snd_pcm_t *pcm)
++{
++  snd_pcm_info_t *info;
++  snd_ctl_elem_info_t *ei;
++  const char *env = getenv("SCREAM_CLOCK_FOLLOW");
++  char name[24];
++  int card;
++
++  if (cf.tried) return;
++  cf.tried = 1;
++  if (env && env[0] == '0') return;
++
++  snd_pcm_info_alloca(&info);
++  if (snd_pcm_info(pcm, info) < 0) return;
++  card = snd_pcm_info_get_card(info);
++  if (card < 0) return;
++  snprintf(name, sizeof(name), "hw:%d", card);
++  if (snd_ctl_open(&cf.ctl, name, 0) < 0) { cf.ctl = NULL; return; }
++
++  snd_ctl_elem_info_alloca(&ei);
++  snd_ctl_elem_info_set_interface(ei, SND_CTL_ELEM_IFACE_PCM);
++  snd_ctl_elem_info_set_name(ei, CF_CTL_NAME);
++  if (snd_ctl_elem_info(cf.ctl, ei) < 0) {
++    snd_ctl_close(cf.ctl);
++    cf.ctl = NULL;
++    return;
++  }
++  cf.enabled = 1;
++  cf.ppm = 9999;                 /* unknown: force the first write */
++  cf_set_ppm(0);
++  fprintf(stderr, "clock follow: on (%s, '%s')\n", name, CF_CTL_NAME);
++}
++
++static void cf_window_reset(void)
++{
++  cf.sum = 0;
++  cf.n = 0;
++  clock_gettime(CLOCK_MONOTONIC, &cf.t0);
++}
++
++/* called before every write with the PCM running or about to */
++static void cf_tick(snd_pcm_t *pcm, unsigned int rate)
++{
++  snd_pcm_sframes_t d = 0;
++  struct timespec now;
++  double mean, err, ppm;
++
++  if (!cf.enabled || !cf.buffer || !rate) return;
++  if (snd_pcm_state(pcm) != SND_PCM_STATE_RUNNING) { cf_window_reset(); return; }
++  if (snd_pcm_delay(pcm, &d) < 0 || d < 0) { cf_window_reset(); return; }
++
++  cf.sum += (double)d;
++  cf.n++;
++  clock_gettime(CLOCK_MONOTONIC, &now);
++  if (cf_secs(&cf.t0, &now) < CF_WINDOW_S) return;
++
++  if (cf.n < 20) { cf_window_reset(); return; }   /* a trickle of packets: no stream to follow */
++  mean = cf.sum / cf.n;
++  cf_window_reset();
++
++  err = (mean - cf.target) / (double)rate;        /* s: >0 - the sender is faster */
++  cf.integ += CF_KP * err * CF_WINDOW_S / CF_TI;
++  if (cf.integ > CF_MAX_PPM) cf.integ = CF_MAX_PPM;
++  if (cf.integ < -CF_MAX_PPM) cf.integ = -CF_MAX_PPM;
++  ppm = CF_KP * err + cf.integ;
++  if (ppm > CF_MAX_PPM) ppm = CF_MAX_PPM;
++  if (ppm < -CF_MAX_PPM) ppm = -CF_MAX_PPM;
++  cf_set_ppm((int)(ppm < 0 ? ppm - 0.5 : ppm + 0.5));
++
++  if (cf_secs(&cf.tlog, &now) >= 60.0) {
++    cf.tlog = now;
++    fprintf(stderr, "clock follow: buffer %.0f of %lu frames (target %.0f), trim %+d ppm\n",
++            mean, (unsigned long)cf.buffer, cf.target, cf.ppm);
++  }
++}
++
+ void alsa_error(const char *msg, int r)
+ {
+   fprintf(stderr, "%s: %s\n", msg, snd_strerror(r));
+@@ -60,6 +188,28 @@ int setup_alsa(snd_pcm_t **psnd, snd_pcm_format_t format, unsigned int rate, uns
+                            channels, rate, soft_resample, latency);
+   SNDCHK("snd_pcm_set_params", ret);
+ 
++  /* DigiFox: start at half a buffer (set_params waits for a full one) - room
++     both ways for network jitter and for the clock loop to hold the fill there */
++  {
++    snd_pcm_uframes_t buf = 0, per = 0;
++    snd_pcm_sw_params_t *sw;
++
++    cf.buffer = 0;
++    if (snd_pcm_get_params(*psnd, &buf, &per) == 0 && buf >= 4) {
++      snd_pcm_sw_params_alloca(&sw);
++      if (snd_pcm_sw_params_current(*psnd, sw) == 0 &&
++          snd_pcm_sw_params_set_start_threshold(*psnd, sw, buf / 2) == 0 &&
++          snd_pcm_sw_params(*psnd, sw) == 0) {
++        cf.buffer = buf;
++        cf.target = (double)(buf / 2);
++      }
++      fprintf(stderr, "alsa: %s %u Hz, buffer %lu frames (%lu ms), period %lu\n", output_device, rate,
++              (unsigned long)buf, (unsigned long)(buf * 1000 / rate), (unsigned long)per);
++    }
++    cf_probe(*psnd);
++    cf_window_reset();
++  }
++
+   ret = snd_pcm_set_chmap(*psnd, *channel_map);
+   if (ret == -ENXIO) { // snd_pcm_set_chmap returns -ENXIO if device does not support channel maps at all
+     if (channels > 2) { // but it's relevant only above 2 channels
+@@ -240,9 +390,13 @@ int alsa_output_send(receiver_data_t *data)
+     frame_bytes = 4 * rf->channels;
+   }
+ 
++  cf_tick(ao_data.snd, ao_data.rate);
++
+   while (i < samples) {
+     written = snd_pcm_writei(ao_data.snd, &src[i * frame_bytes], samples - i);
+     if (written < 0) {
++      if (written == -EPIPE) fprintf(stderr, "alsa: underrun\n");
++      cf_window_reset();
+       ret = snd_pcm_recover(ao_data.snd, written, 0);
+       SNDCHK("snd_pcm_recover", ret);
+       return 0;

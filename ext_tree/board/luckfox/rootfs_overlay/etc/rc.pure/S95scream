@@ -6,10 +6,19 @@
 #
 # Необязательные настройки: /etc/digifox/scream.conf (переживает обновления)
 #   PORT=4010        порт UDP
-#   LATENCY=50       буфер ALSA, мс (больше — устойчивее к Wi-Fi, но с задержкой)
+#   LATENCY=50       буфер ALSA, мс (больше — устойчивее к Wi-Fi, но с задержкой).
+#                    Карта Фокса даёт буфер не меньше 16384 отсчётов (370 мс на 44,1 кГц,
+#                    85 мс на 192 кГц); играть начинает с половины.
+#   FOLLOW=1         подстройка частоты Фокса под компьютер (0 — выключить)
+#
+# Часы компьютера и Фокса идут по-разному, а обратной связи в Scream нет: без
+# подстройки буфер медленно переполняется или пустеет, и раз в минуту-другую
+# слышен щелчок. Приёмник держит буфер наполовину полным, подстраивая PLL Фокса
+# (регулятор «PCM Clk Compensation In PPM», до 300 ppm). Журнал — /tmp/scream.log,
+# раз в минуту строка «clock follow: ... trim N ppm».
 
 CONF=/etc/digifox/scream.conf
-LOG=/var/log/scream.log
+LOG=/tmp/scream.log
 
 running() { pidof scream >/dev/null 2>&1; }
 
@@ -17,12 +26,14 @@ start() {
     printf "Starting Scream: "
     PORT=4010
     LATENCY=50
+    FOLLOW=1
     [ -f "$CONF" ] && . "$CONF"
+    export SCREAM_CLOCK_FOLLOW=$FOLLOW
     : > $LOG
     # multicast-режим слушает порт на всех адресах, так что unicast тоже доходит;
     # если вступить в группу нельзя (нет маршрута), остаётся чистый unicast
     for mode in "" "-u" "-u"; do
-        nice -n -15 /usr/bin/scream $mode -p "$PORT" -t "$LATENCY" -o alsa -d default >>$LOG 2>&1 &
+        nice -n -15 /usr/bin/scream $mode -p "$PORT" -t "$LATENCY" -o alsa -d plug:default >>$LOG 2>&1 &
         sleep 0.5
         running && break
     done
@@ -35,6 +46,9 @@ start() {
 
 stop() {
     killall -9 scream 2>/dev/null
+    # вернуть частоту Фокса на место: подстройка — только для Scream
+    amixer -q -c 0 cset iface=PCM,name='PCM Clk Compensation In PPM' 0 >/dev/null 2>&1
+    return 0
 }
 
 restart() {
