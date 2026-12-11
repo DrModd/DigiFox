@@ -9,7 +9,7 @@
 require_once 'config.php';
 
 const PLAYERS = ['qobuz' => 'S95qobuz', 'naa' => 'S95naa', 'raat' => 'S95roonready', 'mpd' => 'S95mpd',
-                 'aprenderer' => 'S95aprenderer', 'aplayer' => 'S95aplayer', 'apscream' => 'S95apscream',
+                 'aprenderer' => 'S95aprenderer', 'aplayer' => 'S95aplayer', 'apscream' => 'S95apscream', 'scream' => 'S95scream',
                  'shairport' => 'S95shairport', 'lms' => 'S95squeezelite', 'spotify' => 'S95spotify'];
 const I2S_KEYS = ['MODE' => ['pll', 'ext'], 'MCLK' => ['512', '1024'], 'PCM_SWAP' => ['0', '1'],
                   'DSD_SWAP' => ['0', '1'], 'FREQ_SWAP' => ['0', '1']];

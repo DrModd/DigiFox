@@ -30,7 +30,7 @@
         players_: {
             qobuz: 'Qobuz Connect', naa: 'HQPlayer NAA', raat: 'Roon Ready', shairport: 'AirPlay',
             spotify: 'Spotify Connect', lms: 'Squeezelite', aprenderer: 'UPnP Renderer', mpd: 'MPD',
-            aplayer: 'Веб-радио', apscream: 'APScream', usb: 'USB', dac: 'USB-ЦАП'
+            aplayer: 'Веб-радио', apscream: 'APScream', scream: 'Звук ПК (Scream)', usb: 'USB', dac: 'USB-ЦАП'
         }
     } : {
         source: 'SOURCE', amp: 'DIGID D1 AMPLIFIER', volume: 'AMPLIFIER VOLUME', mode: 'MODE',
@@ -53,13 +53,13 @@
         players_: {
             qobuz: 'Qobuz Connect', naa: 'HQPlayer NAA', raat: 'Roon Ready', shairport: 'AirPlay',
             spotify: 'Spotify Connect', lms: 'Squeezelite', aprenderer: 'UPnP Renderer', mpd: 'MPD',
-            aplayer: 'Web radio', apscream: 'APScream', usb: 'USB', dac: 'USB DAC'
+            aplayer: 'Web radio', apscream: 'APScream', scream: 'PC audio (Scream)', usb: 'USB', dac: 'USB DAC'
         }
     };
 
     // все источники одним списком: сетевые плееры и USB (вход с компьютера);
     // кнопка USB-ЦАП (вверху справа) — не источник, а выход: сетевые плееры играют во внешний USB-ЦАП (вкл/выкл)
-    var PLAYERS = ['usb', 'dac', 'qobuz', 'raat', 'spotify', 'shairport', 'naa', 'lms', 'aprenderer', 'mpd', 'apscream', 'aplayer'];
+    var PLAYERS = ['usb', 'dac', 'qobuz', 'raat', 'spotify', 'shairport', 'naa', 'lms', 'aprenderer', 'mpd', 'apscream', 'scream', 'aplayer'];
 
     function $(id) { return document.getElementById(id); }
 

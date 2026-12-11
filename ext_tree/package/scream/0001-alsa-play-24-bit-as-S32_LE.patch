@@ -1,0 +1,70 @@
+From: DigiFox
+Subject: [PATCH] alsa: play 24-bit packets as S32_LE
+
+I2S cards like the RV1106 one accept S24_LE/S32_LE but not S24_3LE,
+so 3-byte samples are widened to 32 bit (bit-exact, low byte zero).
+---
+diff --git a/Receivers/unix/alsa.c b/Receivers/unix/alsa.c
+index 9437d78..a845246 100644
+--- a/Receivers/unix/alsa.c
++++ b/Receivers/unix/alsa.c
+@@ -17,6 +17,12 @@ static struct alsa_output_data {
+ 
+   int latency;
+   char *alsa_device;
++
++  // 24-bit packets (3 bytes/sample) are played as S32_LE: many I2S cards
++  // (Rockchip RV1106 among them) accept S24_LE/S32_LE but not S24_3LE.
++  int expand24;
++  int32_t *buf32;
++  size_t buf32_samples;
+ } ao_data;
+ 
+ void alsa_error(const char *msg, int r)
+@@ -123,7 +129,7 @@ int alsa_output_send(receiver_data_t *data)
+     ao_data.rate = ((rf->sample_rate >= 128) ? 44100 : 48000) * (rf->sample_rate % 128);
+     switch (rf->sample_size) {
+       case 16: format = SND_PCM_FORMAT_S16_LE; ao_data.bytes_per_sample = 2; break;
+-      case 24: format = SND_PCM_FORMAT_S24_3LE; ao_data.bytes_per_sample = 3; break;
++      case 24: format = SND_PCM_FORMAT_S32_LE; ao_data.bytes_per_sample = 3; break;
+       case 32: format = SND_PCM_FORMAT_S32_LE; ao_data.bytes_per_sample = 4; break;
+       default:
+         if (verbosity > 0)
+@@ -190,6 +196,8 @@ int alsa_output_send(receiver_data_t *data)
+       }
+     }
+ 
++    ao_data.expand24 = (rf->sample_size == 24);
++
+     if (ao_data.rate) {
+       close_alsa(ao_data.snd);
+       if (setup_alsa(&ao_data.snd, format, ao_data.rate, ao_data.latency, ao_data.alsa_device, rf->channels, &ao_data.channel_map) == -1) {
+@@ -213,8 +221,27 @@ int alsa_output_send(receiver_data_t *data)
+ 
+   int i = 0;
+   int samples = (data->audio_size) / (ao_data.bytes_per_sample * rf->channels);
++  const unsigned char *src = (const unsigned char *)data->audio;
++  int frame_bytes = ao_data.bytes_per_sample * rf->channels;
++
++  if (ao_data.expand24) {
++    size_t n = (size_t)samples * rf->channels;
++    if (n > ao_data.buf32_samples) {
++      int32_t *nb = realloc(ao_data.buf32, n * sizeof(int32_t));
++      if (!nb) return 0;
++      ao_data.buf32 = nb;
++      ao_data.buf32_samples = n;
++    }
++    for (size_t k = 0; k < n; k++) {
++      const unsigned char *b = src + k * 3;
++      ao_data.buf32[k] = (int32_t)(((uint32_t)b[0] << 8) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 24));
++    }
++    src = (const unsigned char *)ao_data.buf32;
++    frame_bytes = 4 * rf->channels;
++  }
++
+   while (i < samples) {
+-    written = snd_pcm_writei(ao_data.snd, &data->audio[i * ao_data.bytes_per_sample * rf->channels], samples - i);
++    written = snd_pcm_writei(ao_data.snd, &src[i * frame_bytes], samples - i);
+     if (written < 0) {
+       ret = snd_pcm_recover(ao_data.snd, written, 0);
+       SNDCHK("snd_pcm_recover", ret);

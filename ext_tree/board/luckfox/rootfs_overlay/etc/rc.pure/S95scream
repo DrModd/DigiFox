@@ -1,0 +1,54 @@
+#!/bin/sh
+#
+# Scream — звук с компьютера по сети (scream-sender или драйвер Scream на Windows).
+# Порт 4010: принимается и multicast (239.255.77.77), и unicast на адрес Фокса.
+# Частота и разрядность берутся из заголовка пакетов, смена формата — на лету.
+#
+# Необязательные настройки: /etc/digifox/scream.conf (переживает обновления)
+#   PORT=4010        порт UDP
+#   LATENCY=50       буфер ALSA, мс (больше — устойчивее к Wi-Fi, но с задержкой)
+
+CONF=/etc/digifox/scream.conf
+LOG=/var/log/scream.log
+
+running() { pidof scream >/dev/null 2>&1; }
+
+start() {
+    printf "Starting Scream: "
+    PORT=4010
+    LATENCY=50
+    [ -f "$CONF" ] && . "$CONF"
+    : > $LOG
+    # multicast-режим слушает порт на всех адресах, так что unicast тоже доходит;
+    # если вступить в группу нельзя (нет маршрута), остаётся чистый unicast
+    for mode in "" "-u" "-u"; do
+        nice -n -15 /usr/bin/scream $mode -p "$PORT" -t "$LATENCY" -o alsa -d default >>$LOG 2>&1 &
+        sleep 0.5
+        running && break
+    done
+    running && echo "OK" || { echo "FAIL"; tail -3 $LOG; }
+    if [ -f /tmp/mixer_control_cache ]; then
+        MIXER=$(cat /tmp/mixer_control_cache | cut -d, -f1 | tr -d "'")
+        [ -n "$MIXER" ] && amixer set "$MIXER" unmute 2>/dev/null
+    fi
+}
+
+stop() {
+    killall -9 scream 2>/dev/null
+}
+
+restart() {
+    stop
+    start
+}
+
+case "$1" in
+  start|stop|restart)
+    "$1"
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+esac
+
+exit 0

@@ -25,7 +25,7 @@
 # (DigiFox: от pfrate, в течение ~20 мс после открытия потока; STOP — через 0,4 с).
 #
 # Команды (регистр не важен, \r от МК отбрасывается):
-#   src <id>          naa raat mpd aprenderer aplayer apscream shairport lms
+#   src <id>          naa raat mpd aprenderer aplayer apscream scream shairport lms
 #                     spotify qobuz
 #   usb on|off|get    режим USBtoI2S
 #   vol, mute         -> @ERR fixed_volume (DigiFox: громкость только в усилителе)
@@ -79,7 +79,7 @@
 URL=http://127.0.0.1
 TZ=$(cat /etc/digifox/tz 2>/dev/null); export TZ=${TZ:-MSK-3}
 WGET="wget -q -T 60 -O -"
-PLAYERS=" naa raat mpd aprenderer aplayer apscream shairport lms spotify qobuz "
+PLAYERS=" naa raat mpd aprenderer aplayer apscream scream shairport lms spotify qobuz "
 
 oneline() { tr -d '\r\n'; }
 track_line() { wget -q -T 3 -O - "$URL/track.php?amp=1" 2>/dev/null | tr -d '\r\n'; }

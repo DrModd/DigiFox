@@ -18,7 +18,7 @@ function dur($s) {
 function mb($kb) { return round($kb / 1024) . ' МБ'; }
 
 $players = ['S95qobuz' => 'Qobuz Connect', 'S95naa' => 'HQPlayer NAA', 'S95roonready' => 'Roon Ready', 'S95mpd' => 'MPD / UPnP',
-            'S95aprenderer' => 'Audirvana / UPnP-рендерер', 'S95aplayer' => 'aplayer', 'S95apscream' => 'apscream',
+            'S95aprenderer' => 'Audirvana / UPnP-рендерер', 'S95aplayer' => 'aplayer', 'S95apscream' => 'apscream', 'S95scream' => 'Scream (звук ПК)',
             'S95shairport' => 'AirPlay', 'S95squeezelite' => 'LMS / Squeezelite', 'S95spotify' => 'Spotify Connect'];
 
 // ---------------------------------------------------------------- system
